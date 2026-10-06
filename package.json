@@ -1,0 +1,21 @@
+{
+  "name": "life-rhythm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ライフ・リズム - 予定・タスク・支払い管理アプリ",
+  "scripts": {
+    "build": "esbuild src/native.js --bundle --minify --format=iife --outfile=www/native.bundle.js",
+    "sync": "npm run build && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/browser": "^6.0.3",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/local-notifications": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0",
+    "esbuild": "^0.24.0"
+  }
+}

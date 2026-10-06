@@ -1,0 +1,14 @@
+{
+  "appId": "com.liferhythm.app",
+  "appName": "ライフ・リズム",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_lr",
+      "iconColor": "#4A5FE0"
+    }
+  }
+}

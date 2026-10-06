@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ライフ・リズム</string>
+    <string name="title_activity_main">ライフ・リズム</string>
+    <string name="package_name">com.liferhythm.app</string>
+    <string name="custom_url_scheme">com.liferhythm.app</string>
+</resources>
