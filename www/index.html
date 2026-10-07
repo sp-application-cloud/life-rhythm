@@ -446,7 +446,8 @@ var state={
   db:null,
   assets:null,
   shownAlertIds:{},
-  snoozeMap:{}
+  snoozeMap:{},
+  snoozeInfo:{}
 };
 var view="home";
 var calState={year:0,month:0,selectedDate:todayStr(),rangeMode:false,rangeStart:null,rangeEnd:null};
@@ -565,6 +566,44 @@ function finishBoot(){
   scheduleNativeSync();
 }
 
+/* ---------------- 再通知(スヌーズ)の保存: アプリを閉じても残す ---------------- */
+var SNOOZE_KEY="lr_snooze_v1";
+function loadSnoozes(){
+  try{
+    var raw=localStorage.getItem(SNOOZE_KEY); if(!raw) return;
+    var o=JSON.parse(raw)||{}; var nowMs=Date.now();
+    Object.keys(o.info||{}).forEach(function(k){
+      var inf=o.info[k];
+      if(inf && inf.atMs>nowMs && o.map && o.map[k]){ state.snoozeMap[k]=o.map[k]; state.snoozeInfo[k]=inf; }
+    });
+  }catch(e){}
+}
+function saveSnoozes(){
+  try{
+    var nowMs=Date.now();
+    Object.keys(state.snoozeInfo).forEach(function(k){ if(state.snoozeInfo[k].atMs<=nowMs-60000){ delete state.snoozeInfo[k]; delete state.snoozeMap[k]; } });
+    localStorage.setItem(SNOOZE_KEY,JSON.stringify({map:state.snoozeMap,info:state.snoozeInfo}));
+  }catch(e){}
+}
+loadSnoozes();
+
+/* 表示済みアラートも保存(再起動のたびに同じアラートが出直さないように) */
+var SHOWN_KEY="lr_shown_v1";
+function loadShown(){
+  try{
+    var o=JSON.parse(localStorage.getItem(SHOWN_KEY)||"{}"); var limit=Date.now()-7*86400000;
+    Object.keys(o).forEach(function(k){ if(o[k]>limit) state.shownAlertIds[k]=o[k]; });
+  }catch(e){}
+}
+function saveShown(){
+  try{
+    var o={}; var limit=Date.now()-7*86400000;
+    Object.keys(state.shownAlertIds).forEach(function(k){ var v=state.shownAlertIds[k]; if(typeof v==="number"&&v>limit) o[k]=v; else if(v===true) o[k]=Date.now(); });
+    localStorage.setItem(SHOWN_KEY,JSON.stringify(o));
+  }catch(e){}
+}
+loadShown();
+
 /* ---------------- Androidネイティブ通知(アプリを閉じていても時刻に通知) ---------------- */
 var nativeSyncTimer=null, nativeLastSig="";
 function scheduleNativeSync(){
@@ -579,6 +618,13 @@ function scheduleNativeSync(){
       else { body=TYPE_LABEL[u.item.type]+" ・ 期限 "+jpDate(whenDate); }
       body+="（"+alertLabel(u.alert)+"）";
       return {id:i+1,title:u.item.title,body:body,at:new Date(+p[0],+p[1]-1,+p[2],+p[3],+p[4]).getTime(),itemId:u.item.id};
+    });
+    // 再通知(スヌーズ)分も予約に含める(含めないと、同期のたびに消えてしまう)
+    var nowMs=Date.now(), sn=0;
+    Object.keys(state.snoozeInfo).forEach(function(k){
+      var inf=state.snoozeInfo[k];
+      if(!inf || inf.atMs<=nowMs || sn>=20) return;
+      list.push({id:1001+sn,title:inf.title,body:inf.body,at:inf.atMs,itemId:inf.itemId}); sn++;
     });
     var sig=JSON.stringify(list);
     if(sig===nativeLastSig) return;
@@ -842,7 +888,8 @@ function tickAlerts(){
   });
   if(due.length){
     var d=due[0];
-    state.shownAlertIds[d.key]=true;
+    state.shownAlertIds[d.key]=Date.now();
+    saveShown();
     showAlertModal(d.item,d.alert,d.key);
   }
 }
@@ -859,7 +906,11 @@ function showAlertModal(item,alert,key){
   $("#alert-snooze").onclick=function(){
     var t=new Date(Date.now()+5*60000);
     state.snoozeMap[key]=t.getFullYear()+"-"+pad2(t.getMonth()+1)+"-"+pad2(t.getDate())+"T"+pad2(t.getHours())+":"+pad2(t.getMinutes());
+    state.snoozeInfo[key]={atMs:t.getTime(),itemId:item.id,title:item.title,body:"再通知 ・ "+TYPE_LABEL[item.type]+"（"+alertLabel(alert)+"の通知）"};
+    saveSnoozes();
     delete state.shownAlertIds[key];
+    saveShown();
+    scheduleNativeSync();
     closeModal("alert-modal");
     showToast("5分後に再度お知らせします");
   };
