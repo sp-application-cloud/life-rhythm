@@ -1,0 +1,85 @@
+name: Build AAB (Google Play)
+
+# Google Play に公開するための署名付きAABを作ります。
+# 手動で実行します: GitHubの「Actions」タブ → 「Build AAB (Google Play)」→「Run workflow」
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        env:
+          LR_KEYSTORE_BASE64: ${{ secrets.LR_KEYSTORE_BASE64 }}
+          LR_KEYSTORE_PASSWORD: ${{ secrets.LR_KEYSTORE_PASSWORD }}
+          LR_KEY_ALIAS: ${{ secrets.LR_KEY_ALIAS }}
+          LR_KEY_PASSWORD: ${{ secrets.LR_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for v in LR_KEYSTORE_BASE64 LR_KEYSTORE_PASSWORD LR_KEY_ALIAS LR_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::Secret '$v' が未設定です。Settings > Secrets and variables > Actions で登録してください(手順は GOOGLE_PLAY公開手順.md)。"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets and sync to Android project
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Restore upload keystore
+        env:
+          LR_KEYSTORE_BASE64: ${{ secrets.LR_KEYSTORE_BASE64 }}
+        run: |
+          echo "$LR_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-keystore.jks"
+
+      - name: Build signed AAB
+        working-directory: android
+        env:
+          LR_KEYSTORE_FILE: ${{ runner.temp }}/upload-keystore.jks
+          LR_KEYSTORE_PASSWORD: ${{ secrets.LR_KEYSTORE_PASSWORD }}
+          LR_KEY_ALIAS: ${{ secrets.LR_KEY_ALIAS }}
+          LR_KEY_PASSWORD: ${{ secrets.LR_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew bundleRelease --no-daemon --stacktrace
+
+      - name: Show signing certificate (compare with Play Console)
+        run: |
+          keytool -printcert -jarfile android/app/build/outputs/bundle/release/app-release.aab | grep -E "Owner|SHA1|SHA256|Valid"
+
+      - name: Rename AAB
+        run: cp android/app/build/outputs/bundle/release/app-release.aab life-rhythm-release.aab
+
+      - name: Upload AAB (workflow artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-rhythm-aab
+          path: life-rhythm-release.aab
+          retention-days: 30
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload-keystore.jks"
