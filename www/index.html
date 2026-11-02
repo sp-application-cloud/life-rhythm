@@ -59,7 +59,7 @@ body{background:var(--bg);color:var(--text);font-family:"Noto Sans JP",-apple-sy
 h1,h2,h3,.brand{font-family:"Zen Maru Gothic","Noto Sans JP",sans-serif;text-wrap:balance;}
 button{font-family:inherit;}
 #app{max-width:480px;margin:0 auto;min-height:100%;background:var(--bg);display:flex;flex-direction:column;position:relative;}
-#app-header{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--bg);padding:14px 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid transparent;}
+#app-header{position:sticky;top:0;z-index:20;background:var(--bg);padding:calc(14px + env(safe-area-inset-top,0px)) 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid transparent;}
 #app-header.scrolled{border-bottom-color:var(--border);}
 .brand{display:flex;align-items:center;gap:8px;}
 .brand-mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--c-task));display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px;flex:none;}
