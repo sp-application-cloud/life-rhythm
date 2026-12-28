@@ -1,0 +1,49 @@
+name: Deploy Web (GitHub Pages)
+
+# Web版(PWA)を GitHub Pages に公開します。
+# 初回のみ: リポジトリの Settings → Pages → Source を「GitHub Actions」にしてください。
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "www/**"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare site
+        run: |
+          mkdir -p _site
+          cp -r www/. _site/
+          # Web版ではAndroid専用の部品は使わない(空ファイルにして404を防ぐ)
+          echo "/* web build */" > _site/native.bundle.js
+          touch _site/.nojekyll
+          # 更新のたびにキャッシュ名を変えて、古い画面が残らないようにする
+          sed -i "s/lr-pwa-v1/lr-pwa-${GITHUB_SHA::7}/" _site/sw.js
+          ls -la _site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
