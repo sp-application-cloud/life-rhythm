@@ -63,3 +63,12 @@ GitHub Actions が自動で APK を作ります。パソコンにAndroid開発�
 
 ## Google Play 公開用 AAB
 `GOOGLE_PLAY公開手順.md` を参照してください。Actions の「Build AAB (Google Play)」で署名付き AAB を作れます。
+
+## Web版(PWA)
+
+`www/` はそのまま Web サイトとして公開できます(`WEB公開手順.md` を参照)。
+
+- `manifest.webmanifest` と `sw.js`、`icons/` でホーム画面への追加とオフライン起動に対応します。
+- Android(Capacitor)アプリの中では Service Worker は登録されません。
+- データは各自のブラウザ内(localStorage / IndexedDB)にだけ保存されます。設定画面から、バックアップの書き出し・復元ができます。
+- `.github/workflows/deploy-pages.yml` が GitHub Pages へ自動公開します。

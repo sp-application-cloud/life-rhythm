@@ -10,6 +10,14 @@ body{font-size:14px;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:tr
 img{max-width:100%;}
 </style>
 <title>ライフ・リズム</title>
+<meta name="theme-color" content="#4A5FE0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ライフ・リズム">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
 <style>
 :root{
@@ -980,6 +988,7 @@ function showAlertModal(item,alert,key){
   $("#alert-title").innerHTML='<span style="display:inline-flex;align-items:center;gap:6px;">'+TYPE_ICON[item.type]+esc(item.title)+'</span>';
   var when=item.type==="schedule"?jpDate(item.startDate)+(item.startTime?" "+item.startTime:""):jpDate(item.dueDate);
   $("#alert-sub").textContent=TYPE_LABEL[item.type]+" ・ "+when+"（"+alertLabel(alert)+"の通知）";
+  if(document.visibilityState==="hidden") webNotifShow(item.title,TYPE_LABEL[item.type]+" ・ "+when+"（"+alertLabel(alert)+"の通知）",item.id,key);
   openModal("alert-modal");
   $("#alert-ok").onclick=function(){closeModal("alert-modal");};
   $("#alert-snooze").onclick=function(){
@@ -995,6 +1004,102 @@ function showAlertModal(item,alert,key){
   };
 }
 setInterval(tickAlerts,30000);
+
+/* ---------------- PWA(ホーム画面に追加・オフライン・Web通知・バックアップ) ----------------
+   サーバーは使いません。データはこの端末のこのブラウザ内だけに保存されます。 */
+var PWA_OK=!NATIVE && ("serviceWorker" in navigator) && /^https?:$/.test(location.protocol);
+var pwaSwReg=null, pwaInstallEvt=null;
+function isInstalledDisplay(){ return (window.matchMedia&&matchMedia("(display-mode: standalone)").matches)||window.navigator.standalone===true; }
+function isIOSDevice(){ return /iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1); }
+function webNotifSupported(){ return PWA_OK && ("Notification" in window); }
+function pwaPersistStatus(){
+  if(navigator.storage && navigator.storage.persisted) return navigator.storage.persisted().catch(function(){ return false; });
+  return Promise.resolve(false);
+}
+function pwaRequestPersist(){
+  if(navigator.storage && navigator.storage.persist){
+    return pwaPersistStatus().then(function(p){ return p?true:navigator.storage.persist(); }).catch(function(){ return false; });
+  }
+  return Promise.resolve(false);
+}
+if(PWA_OK){
+  var registerSw=function(){
+    navigator.serviceWorker.register("sw.js",{scope:"./"}).then(function(reg){ pwaSwReg=reg; }).catch(function(){});
+  };
+  if(document.readyState==="complete") registerSw(); else window.addEventListener("load",registerSw);
+  navigator.serviceWorker.addEventListener("message",function(e){
+    var d=e.data||{};
+    if(d.type==="lr-open-item" && d.itemId && state.items.some(function(i){return i.id===d.itemId;})) openDetail(d.itemId);
+  });
+  // 画面に戻ったとき、見逃したアラートをすぐ確認する
+  document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="visible") tickAlerts(); });
+  if(isInstalledDisplay()) pwaRequestPersist();
+}
+window.addEventListener("beforeinstallprompt",function(e){ e.preventDefault(); pwaInstallEvt=e; if(view==="settings") renderSettings(); });
+window.addEventListener("appinstalled",function(){ pwaInstallEvt=null; showToast("ホーム画面に追加しました"); pwaRequestPersist(); if(view==="settings") renderSettings(); });
+
+function webNotifShow(title,body,itemId,tag){
+  if(!webNotifSupported() || Notification.permission!=="granted") return Promise.resolve(false);
+  var opts={body:body,icon:"icons/icon-192.png",badge:"icons/favicon-32.png",data:{itemId:itemId||null}};
+  if(tag) opts.tag=tag;
+  var regP=pwaSwReg?Promise.resolve(pwaSwReg):navigator.serviceWorker.ready;
+  return regP.then(function(r){ return r.showNotification(title,opts).then(function(){ return true; }); })
+    .catch(function(){ try{ new Notification(title,opts); return true; }catch(e){ return false; } });
+}
+
+/* バックアップ: 項目・カテゴリ・写真を1つのJSONファイルに書き出し/読み込み */
+var BACKUP_FORMAT="life-rhythm-backup";
+function blobToDataUrl(b){
+  return new Promise(function(resolve,reject){ var r=new FileReader(); r.onload=function(){ resolve(r.result); }; r.onerror=function(){ reject(r.error); }; r.readAsDataURL(b); });
+}
+function backupExport(){
+  var items=state.items.map(function(i){ return JSON.parse(JSON.stringify(i)); });
+  var photoMetas=[];
+  items.forEach(function(it){ (it.photos||[]).forEach(function(p){ if(!p.assetId) photoMetas.push(p); }); });
+  var photos={};
+  return Promise.all(photoMetas.map(function(p){
+    return photoStore.get(p.id).then(function(b){ if(!b) return; return blobToDataUrl(b).then(function(u){ photos[p.id]=u; }); }).catch(function(){});
+  })).then(function(){
+    var data={format:BACKUP_FORMAT,version:1,exportedAt:new Date().toISOString(),items:items,categories:{},photos:photos};
+    TYPES.forEach(function(t){ data.categories[t]=JSON.parse(JSON.stringify(state.categories[t]||[])); });
+    var blob=new Blob([JSON.stringify(data)],{type:"application/json"});
+    var d=new Date();
+    var name="life-rhythm-backup-"+d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+".json";
+    var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name;
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },4000);
+    return {name:name,count:items.length,photos:Object.keys(photos).length};
+  });
+}
+function backupParse(text){
+  var data; try{ data=JSON.parse(text); }catch(e){ return {error:"ファイルを読み込めませんでした(バックアップファイルではありません)"}; }
+  if(!data || data.format!==BACKUP_FORMAT || !Array.isArray(data.items)) return {error:"ライフ・リズムのバックアップファイルではありません"};
+  var items=data.items.filter(function(i){ return i && typeof i.id==="string" && i.id && TYPES.indexOf(i.type)>=0; });
+  return {items:items,categories:data.categories||{},photos:data.photos||{}};
+}
+function backupRestore(b){
+  if(!state.db) return Promise.reject(new Error("nodb"));
+  var keep={}, ops=[];
+  b.items.forEach(function(it){ keep[it.id]=1; ops.push(state.db.doc("items/"+it.id).set(it)); });
+  state.items.forEach(function(it){
+    if(keep[it.id]) return;
+    if(it.photos) it.photos.forEach(function(p){ deletePhotoBlob(p); });
+    ops.push(state.db.doc("items/"+it.id).delete());
+  });
+  TYPES.forEach(function(t){
+    var tree=b.categories[t];
+    if(Array.isArray(tree) && tree.length) ops.push(state.db.doc("categories/"+t).set({tree:tree,updatedAt:Date.now()}));
+  });
+  ops.push(state.db.doc("meta/app").set({seeded:true,restoredAt:Date.now()}));
+  Object.keys(b.photos).forEach(function(id){
+    var u=b.photos[id]; if(typeof u!=="string" || u.indexOf("data:")!==0) return;
+    ops.push(fetch(u).then(function(r){ return r.blob(); }).then(function(bl){
+      if(photoUrlCache[id]){ try{ URL.revokeObjectURL(photoUrlCache[id]); }catch(e){} delete photoUrlCache[id]; }
+      return photoStore.put(id,bl);
+    }));
+  });
+  return Promise.all(ops);
+}
 
 /* ---------------- rendering: shell ---------------- */
 function switchView(v){
@@ -1332,7 +1437,7 @@ function renderSettings(){
   var shareUrl=location.href.split("#")[0];
   var html="";
   html+='<div class="card"><div class="section-title" style="margin-bottom:6px;">データについて</div>'+
-    '<div class="muted">'+(STANDALONE?"このスマホ版のデータは端末内に保存されます。アプリのデータを消去したりアンインストールすると失われます。":(state.dbReady?"このアプリのデータはClaudeのアーティファクト機能で保存され、次回このリンクを開いたときも引き継がれます。":"現在オフラインモードです。データは保存されません。"))+'</div></div>';
+    '<div class="muted">'+(STANDALONE?(NATIVE?"このスマホ版のデータは端末内に保存されます。アプリのデータを消去したりアンインストールすると失われます。":"データは、いまお使いの端末のこのブラウザの中にだけ保存されます。サーバーには送られないので、他の人のデータと混ざったり、他の人に見られたり消されたりすることはありません。ただし、ブラウザの閲覧データを消去すると失われます。下の「バックアップ」で保存しておくと安心です。同じ端末・同じブラウザを複数人で使うと、同じデータを共有することになります。"):(state.dbReady?"このアプリのデータはClaudeのアーティファクト機能で保存され、次回このリンクを開いたときも引き継がれます。":"現在オフラインモードです。データは保存されません。"))+'</div></div>';
 
   if(NATIVE){
     html+='<div class="card"><div class="section-title" style="margin-bottom:6px;">スマホへの通知</div>'+
@@ -1343,9 +1448,41 @@ function renderSettings(){
       '</div><div class="faint" style="margin-top:8px;">設定したアラートは、アプリを閉じていても時刻になると通知されます。通知が出ない場合は、本体の設定でこのアプリの通知とバッテリー最適化(制限なし)を確認してください。</div></div>';
   }
 
+  if(!NATIVE && STANDALONE){
+    // ---- Webアプリ(PWA)用: ホーム画面に追加 / 通知 / バックアップ ----
+    var installed=isInstalledDisplay();
+    html+='<div class="card"><div class="section-title" style="margin-bottom:6px;">ホーム画面に追加(アプリとして使う)</div>';
+    if(installed){
+      html+='<div class="muted">ホーム画面のアプリとして起動しています。</div>';
+    }else if(pwaInstallEvt){
+      html+='<div class="muted" style="margin-bottom:10px;">ホーム画面に追加すると、アプリのように全画面で開け、オフラインでも使えます。</div>'+
+        '<button class="btn btn-block" id="pwa-install">ホーム画面に追加する</button>';
+    }else if(isIOSDevice()){
+      html+='<div class="muted">iPhone / iPad は、Safariの共有ボタンから「ホーム画面に追加」を選ぶと、アプリとして使えます。通知もこの方法で追加したアプリからのみ利用できます。</div>';
+    }else{
+      html+='<div class="muted">ブラウザのメニューから「ホーム画面に追加」または「アプリをインストール」を選ぶと、アプリとして使えます。</div>';
+    }
+    html+='</div>';
+
+    html+='<div class="card"><div class="section-title" style="margin-bottom:6px;">通知</div>'+
+      '<div class="muted" id="web-notif-state" style="margin-bottom:10px;">通知の許可状態を確認中...</div>'+
+      '<div style="display:flex;flex-direction:column;gap:8px;">'+
+      '<button class="btn btn-block" id="web-notif-request">'+icon('bell',15)+'通知を許可する</button>'+
+      '<button class="btn btn-block" id="web-notif-test">'+icon('bell',15)+'テスト通知を送る</button>'+
+      '</div><div class="faint" style="margin-top:8px;">Web版の通知は、アプリを開いている間(画面を切り替えた直後を含む)に表示されます。アプリを完全に閉じている間は、時刻になっても通知は届きません。閉じていても通知したい場合は、Android版アプリをご利用ください。</div></div>';
+
+    html+='<div class="card"><div class="section-title" style="margin-bottom:6px;">バックアップ</div>'+
+      '<div class="muted" style="margin-bottom:10px;">項目・カテゴリ・写真を1つのファイルに保存できます。機種変更やブラウザのデータ消去に備えて、ときどき保存してください。</div>'+
+      '<div style="display:flex;flex-direction:column;gap:8px;">'+
+      '<button class="btn btn-block" id="backup-export">バックアップファイルを保存</button>'+
+      '<button class="btn btn-block" id="backup-import">バックアップファイルから復元</button>'+
+      '<input type="file" id="backup-file" accept="application/json,.json" hidden>'+
+      '</div><div class="faint" style="margin-top:8px;" id="persist-state"></div></div>';
+  }
+
   if(STANDALONE){
     html+='<div class="card"><div class="section-title" style="margin-bottom:6px;">共有について</div>'+
-      '<div class="muted">このスマホ版では共有URLは発行されません。リンクでの共有はWeb版(Claude上)で利用できます。</div></div>';
+      '<div class="muted">'+(NATIVE?"このスマホ版では共有URLは発行されません。リンクでの共有はWeb版(Claude上)で利用できます。":"このアプリでは共有URLは発行されません。データは端末内にだけ保存され、他の人からは見えません。")+'</div></div>';
   }else{
     html+='<div class="card">'+
       '<div class="section-title" style="margin-bottom:8px;">カレンダー全体の共有</div>'+
@@ -1380,6 +1517,55 @@ function renderSettings(){
     $("#native-notif-test").onclick=function(){
       window.LRNative.sendTest(5).then(function(ok){ showToast(ok?"5秒後に通知が届きます。ホーム画面に戻って待ってみてください":"通知が許可されていません"); });
     };
+  }
+  if(!NATIVE && STANDALONE){
+    var pi=$("#pwa-install");
+    if(pi) pi.onclick=function(){
+      if(!pwaInstallEvt) return;
+      pwaInstallEvt.prompt();
+      pwaInstallEvt.userChoice.then(function(){ pwaInstallEvt=null; renderSettings(); }).catch(function(){});
+    };
+    var nst=$("#web-notif-state"), nreq=$("#web-notif-request"), ntest=$("#web-notif-test");
+    if(!webNotifSupported()){
+      nst.textContent="このブラウザは通知に対応していません。"+(isIOSDevice()&&!isInstalledDisplay()?"iPhone / iPad は、ホーム画面に追加したアプリから通知を使えます。":"");
+      nreq.disabled=true; ntest.disabled=true;
+    }else{
+      var perm=Notification.permission;
+      nst.textContent=perm==="granted"?"通知は許可されています。":(perm==="denied"?"通知が許可されていません。ブラウザの設定から、このサイトの通知を許可してください。":"通知の許可がまだです。下のボタンで許可してください。");
+      nreq.onclick=function(){
+        Notification.requestPermission().then(function(r){ showToast(r==="granted"?"通知を許可しました":"通知は許可されませんでした"); renderSettings(); });
+      };
+      ntest.onclick=function(){
+        if(Notification.permission!=="granted"){ showToast("先に「通知を許可する」を押してください"); return; }
+        showToast("3秒後に通知が届きます");
+        setTimeout(function(){ webNotifShow("テスト通知","ライフ・リズムの通知が届いています。",null,"lr-test"); },3000);
+      };
+    }
+    $("#backup-export").onclick=function(){
+      backupExport().then(function(r){ showToast("保存しました("+r.count+"件・写真"+r.photos+"枚)"); }).catch(function(){ showToast("保存に失敗しました"); });
+    };
+    var bf=$("#backup-file");
+    $("#backup-import").onclick=function(){ bf.value=""; bf.click(); };
+    bf.onchange=function(){
+      var f=bf.files&&bf.files[0]; if(!f) return;
+      var rd=new FileReader();
+      rd.onload=function(){
+        var b=backupParse(String(rd.result||""));
+        if(b.error){ showToast(b.error); return; }
+        confirmAction("いまのデータを、バックアップ("+b.items.length+"件)の内容で置き換えます。いまのデータは消えますが、よろしいですか?",function(){
+          backupRestore(b).then(function(){ showToast("復元しました"); }).catch(function(){ showToast("復元に失敗しました"); });
+        });
+      };
+      rd.onerror=function(){ showToast("ファイルを読み込めませんでした"); };
+      rd.readAsText(f);
+    };
+    var ps=$("#persist-state");
+    pwaPersistStatus().then(function(p){
+      if(!ps || !ps.isConnected) return; // 画面を離れたあとに結果が返ってきた場合は何もしない
+      if(p){ ps.textContent="ブラウザにデータを保護する設定: オン(容量不足でも消されにくくなっています)"; return; }
+      ps.innerHTML='ブラウザにデータを保護する設定: オフ <button class="btn btn-sm" id="persist-req" style="margin-left:6px;">オンにする</button>';
+      ps.querySelector("#persist-req").onclick=function(){ pwaRequestPersist().then(function(ok){ showToast(ok?"オンにしました":"ブラウザが許可しませんでした。ホーム画面に追加すると許可されやすくなります"); renderSettings(); }); };
+    });
   }
   $("#settings-clear-sample").onclick=function(){ removeSampleItems(); };
   $("#settings-test-alert").onclick=function(){
